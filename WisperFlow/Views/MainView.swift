@@ -12,20 +12,16 @@ struct MainView: View {
     var body: some View {
         @Bindable var appState = appState
 
-        NavigationSplitView {
-            RecordingsListView()
-                .navigationSplitViewColumnWidth(min: 200, ideal: 250)
-        } detail: {
-            VStack(spacing: 0) {
-                RecordingControlView(audioRecorder: audioRecorder)
-                    .frame(maxWidth: .infinity)
-                    .padding()
-
-                Divider()
-
+        ZStack(alignment: .bottom) {
+            NavigationSplitView {
+                RecordingsListView()
+                    .navigationSplitViewColumnWidth(min: 200, ideal: 250)
+            } detail: {
+                // Main content area
                 if let selectedRecording = appState.selectedRecording {
                     RecordingDetailView(recording: selectedRecording)
-                        .id(selectedRecording.id) // Force view recreation when recording changes
+                        .id(selectedRecording.id)
+                        .padding(.bottom, selectedRecording.audioFileURL != nil ? 80 : 0)
                 } else {
                     ContentUnavailableView(
                         "No Recording Selected",
@@ -34,14 +30,19 @@ struct MainView: View {
                     )
                 }
             }
+
+            // Floating audio player
+            if let recording = appState.selectedRecording,
+               let audioURL = recording.audioFileURL {
+                FloatingAudioPlayer(audioURL: audioURL, title: recording.title)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
+        .animation(.easeInOut(duration: 0.2), value: appState.selectedRecording?.audioFileURL)
+        .toolbarBackground(.hidden, for: .windowToolbar)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    appState.showSettings.toggle()
-                } label: {
-                    Image(systemName: "gear")
-                }
+            ToolbarItem(placement: .principal) {
+                RecordingToolbarCompact(audioRecorder: audioRecorder)
             }
         }
         .sheet(isPresented: $appState.showSettings) {
@@ -66,82 +67,10 @@ struct MainView: View {
 
 struct RecordingDetailView: View {
     let recording: RecordingSession
-    @Environment(AppState.self) private var appState
-    @State private var showTranscription = false
-
-    private var hasTranscription: Bool {
-        appState.getTranscription(for: recording.id) != nil
-    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if showTranscription {
-                TranscriptionView(recording: recording)
-                    .id(recording.id)
-            } else {
-                VStack(spacing: 16) {
-                    Spacer()
-
-                    Image(systemName: "waveform")
-                        .font(.system(size: 48))
-                        .foregroundStyle(.secondary)
-
-                    Text(recording.title)
-                        .font(.title2)
-                        .fontWeight(.semibold)
-
-                    HStack(spacing: 24) {
-                        Label(recording.formattedDate, systemImage: "calendar")
-                        Label(recording.formattedDuration, systemImage: "clock")
-                    }
-                    .foregroundStyle(.secondary)
-
-                    if let audioURL = recording.audioFileURL {
-                        // Built-in audio player
-                        AudioPlayerView(audioURL: audioURL)
-                            .frame(maxWidth: 400)
-                            .padding(.vertical)
-
-                        // Transcription button
-                        Button {
-                            showTranscription = true
-                        } label: {
-                            if hasTranscription {
-                                Label("View Transcription", systemImage: "text.bubble.fill")
-                            } else {
-                                Label("Transcribe", systemImage: "text.bubble")
-                            }
-                        }
-                        .buttonStyle(.borderedProminent)
-
-                        if hasTranscription {
-                            Text("Transcription available")
-                                .font(.caption)
-                                .foregroundStyle(.green)
-                        }
-                    } else {
-                        Text("Audio file not available")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Spacer()
-                }
-                .padding()
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .toolbar {
-            if showTranscription {
-                ToolbarItem(placement: .navigation) {
-                    Button {
-                        showTranscription = false
-                    } label: {
-                        Label("Back", systemImage: "chevron.left")
-                    }
-                }
-            }
-        }
+        TranscriptionView(recording: recording)
+            .id(recording.id)
     }
 }
 

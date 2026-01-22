@@ -55,18 +55,27 @@ final class AppState {
         audioLevel = 0
     }
 
-    func stopRecording() {
+    func stopRecording(duration: TimeInterval? = nil) {
         guard var session = currentSession else { return }
         session.endedAt = Date()
-        session.duration = recordingDuration
+        session.duration = duration ?? recordingDuration
 
         recordings.insert(session, at: 0)
         saveRecordings()
+
+        // Auto-select the new recording
+        selectedRecordingID = session.id
 
         currentSession = nil
         isRecording = false
         recordingDuration = 0
         audioLevel = 0
+    }
+
+    func renameRecording(_ recording: RecordingSession, to newTitle: String) {
+        guard let index = recordings.firstIndex(where: { $0.id == recording.id }) else { return }
+        recordings[index].title = newTitle
+        saveRecordings()
     }
 
     func deleteRecording(_ recording: RecordingSession) {

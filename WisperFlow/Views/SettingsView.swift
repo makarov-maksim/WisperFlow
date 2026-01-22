@@ -12,6 +12,15 @@ struct SettingsView: View {
 
     @State private var selectedTab = 0
     @State private var inputDevices: [AVCaptureDevice] = []
+    @State private var claudeAPIKey = ""
+    @State private var isTestingConnection = false
+    @State private var connectionTestResult: ConnectionTestResult?
+    private let claudeService = ClaudeService()
+
+    enum ConnectionTestResult {
+        case success
+        case failure(String)
+    }
 
     var body: some View {
         @Bindable var settings = appState.settings
@@ -29,11 +38,17 @@ struct SettingsView: View {
                 }
                 .tag(1)
 
+            claudeSettingsTab
+                .tabItem {
+                    Label("Claude API", systemImage: "sparkles")
+                }
+                .tag(2)
+
             aboutTab
                 .tabItem {
                     Label("About", systemImage: "info.circle")
                 }
-                .tag(2)
+                .tag(3)
         }
         .frame(width: 550, height: 500)
         .onAppear {
@@ -119,6 +134,172 @@ struct SettingsView: View {
     }
 
     @ViewBuilder
+    private var claudeSettingsTab: some View {
+        @Bindable var settings = appState.settings
+
+        Form {
+            Section("API Key") {
+                if settings.hasClaudeAPIKey {
+                    HStack {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                        Text("API Key is configured")
+                        Spacer()
+                        Button("Remove") {
+                            KeychainService.delete(.claudeAPIKey)
+                            appState.settings.refreshClaudeAPIKeyStatus()
+                            claudeAPIKey = ""
+                            connectionTestResult = nil
+                        }
+                        .foregroundStyle(.red)
+                    }
+                } else {
+                    SecureField("Enter API Key", text: $claudeAPIKey)
+                        .textFieldStyle(.roundedBorder)
+
+                    Button("Save API Key") {
+                        if !claudeAPIKey.isEmpty {
+                            _ = KeychainService.save(claudeAPIKey, for: .claudeAPIKey)
+                            appState.settings.refreshClaudeAPIKeyStatus()
+                            claudeAPIKey = ""
+                        }
+                    }
+                    .disabled(claudeAPIKey.isEmpty)
+                }
+
+                HStack {
+                    Button {
+                        Task {
+                            await testConnection()
+                        }
+                    } label: {
+                        if isTestingConnection {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Text("Test Connection")
+                        }
+                    }
+                    .disabled(!settings.hasClaudeAPIKey || isTestingConnection)
+
+                    if let result = connectionTestResult {
+                        switch result {
+                        case .success:
+                            Label("Connection successful", systemImage: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                        case .failure(let error):
+                            Label(error, systemImage: "xmark.circle.fill")
+                                .foregroundStyle(.red)
+                        }
+                    }
+                }
+
+                Link("Get API key from Anthropic Console", destination: URL(string: "https://console.anthropic.com/settings/keys")!)
+                    .font(.caption)
+            }
+
+            Section("Summary Settings") {
+                Picker("Model", selection: $settings.claudeModel) {
+                    ForEach(ClaudeModel.allCases) { model in
+                        VStack(alignment: .leading) {
+                            Text(model.displayName)
+                            Text(model.description)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .tag(model)
+                    }
+                }
+
+                Picker("Summary Style", selection: $settings.summaryStyle) {
+                    ForEach(SummaryStyle.allCases) { style in
+                        Text(style.displayName).tag(style)
+                    }
+                }
+
+                Picker("Summary Language", selection: $settings.summaryLanguage) {
+                    Text("Same as transcript").tag("auto")
+                    Divider()
+                    Text("English").tag("en")
+                    Text("Russian").tag("ru")
+                    Text("Spanish").tag("es")
+                    Text("French").tag("fr")
+                    Text("German").tag("de")
+                    Text("Chinese").tag("zh")
+                    Text("Japanese").tag("ja")
+                }
+            }
+
+            Section("Custom Prompts") {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("System Prompt")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextEditor(text: $settings.summarySystemPrompt)
+                        .font(.body.monospaced())
+                        .frame(height: 80)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4)
+                                .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
+                        )
+
+                    if settings.summarySystemPrompt.isEmpty {
+                        Text("Default: \"\(ClaudeService.defaultSystemPrompt.prefix(60))...\"")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Instructions Prompt")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextEditor(text: $settings.summaryUserPrompt)
+                        .font(.body.monospaced())
+                        .frame(height: 80)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4)
+                                .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
+                        )
+
+                    if settings.summaryUserPrompt.isEmpty {
+                        Text("Default: Uses \"\(settings.summaryStyle.displayName)\" style prompt")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+
+                if !settings.summarySystemPrompt.isEmpty || !settings.summaryUserPrompt.isEmpty {
+                    Button("Reset to Defaults") {
+                        settings.summarySystemPrompt = ""
+                        settings.summaryUserPrompt = ""
+                    }
+                    .foregroundStyle(.red)
+                }
+
+                Text("Leave empty to use default prompts. Custom prompts override the selected style.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func testConnection() async {
+        isTestingConnection = true
+        connectionTestResult = nil
+
+        do {
+            let success = try await claudeService.testConnection()
+            connectionTestResult = success ? .success : .failure("Connection failed")
+        } catch {
+            connectionTestResult = .failure(error.localizedDescription)
+        }
+
+        isTestingConnection = false
+    }
+
+    @ViewBuilder
     private var aboutTab: some View {
         Form {
             Section("Application") {
@@ -148,6 +329,7 @@ struct SettingsView: View {
                 Link("WhisperKit by Argmax", destination: URL(string: "https://github.com/argmaxinc/WhisperKit")!)
                 Link("SwiftWhisper by exPHAT", destination: URL(string: "https://github.com/exPHAT/SwiftWhisper")!)
                 Link("Whisper by OpenAI", destination: URL(string: "https://github.com/openai/whisper")!)
+                Link("Claude by Anthropic", destination: URL(string: "https://www.anthropic.com/claude")!)
             }
         }
         .formStyle(.grouped)

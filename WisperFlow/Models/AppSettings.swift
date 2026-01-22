@@ -48,6 +48,35 @@ final class AppSettings {
         didSet { Self.defaults.set(transcriptionPrompt, forKey: Keys.transcriptionPrompt) }
     }
 
+    // Claude API settings
+    var claudeModel: ClaudeModel {
+        didSet { Self.defaults.set(claudeModel.rawValue, forKey: Keys.claudeModel) }
+    }
+
+    var summaryStyle: SummaryStyle {
+        didSet { Self.defaults.set(summaryStyle.rawValue, forKey: Keys.summaryStyle) }
+    }
+
+    var summaryLanguage: String {
+        didSet { Self.defaults.set(summaryLanguage, forKey: Keys.summaryLanguage) }
+    }
+
+    // Custom prompts for summary generation (empty = use defaults)
+    var summarySystemPrompt: String {
+        didSet { Self.defaults.set(summarySystemPrompt, forKey: Keys.summarySystemPrompt) }
+    }
+
+    var summaryUserPrompt: String {
+        didSet { Self.defaults.set(summaryUserPrompt, forKey: Keys.summaryUserPrompt) }
+    }
+
+    // Cached to avoid repeated keychain queries during UI rendering
+    private(set) var hasClaudeAPIKey: Bool = false
+
+    func refreshClaudeAPIKeyStatus() {
+        hasClaudeAPIKey = KeychainService.hasKey(.claudeAPIKey)
+    }
+
     init() {
         let formatRaw = Self.defaults.string(forKey: Keys.recordingFormat) ?? RecordingFormat.m4a.rawValue
         self.recordingFormat = RecordingFormat(rawValue: formatRaw) ?? .m4a
@@ -70,15 +99,42 @@ final class AppSettings {
         self.autoTranscribeAfterRecording = Self.defaults.bool(forKey: Keys.autoTranscribe)
         self.transcriptionLanguage = Self.defaults.string(forKey: Keys.transcriptionLanguage) ?? "auto"
         self.transcriptionPrompt = Self.defaults.string(forKey: Keys.transcriptionPrompt) ?? ""
+
+        // Claude settings
+        let claudeModelRaw = Self.defaults.string(forKey: Keys.claudeModel) ?? ClaudeModel.claude35Sonnet.rawValue
+        self.claudeModel = ClaudeModel(rawValue: claudeModelRaw) ?? .claude35Sonnet
+        let summaryStyleRaw = Self.defaults.string(forKey: Keys.summaryStyle) ?? SummaryStyle.concise.rawValue
+        self.summaryStyle = SummaryStyle(rawValue: summaryStyleRaw) ?? .concise
+        self.summaryLanguage = Self.defaults.string(forKey: Keys.summaryLanguage) ?? "auto"
+        self.summarySystemPrompt = Self.defaults.string(forKey: Keys.summarySystemPrompt) ?? ""
+        self.summaryUserPrompt = Self.defaults.string(forKey: Keys.summaryUserPrompt) ?? ""
+
+        // Check API key status (cached to avoid repeated keychain queries)
+        self.hasClaudeAPIKey = KeychainService.hasKey(.claudeAPIKey)
     }
 
     private static var defaultRecordingsDirectory: URL {
-        let documentsPath = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-        let recordingsPath = documentsPath.appendingPathComponent("WisperFlow Recordings", isDirectory: true)
+        // Use Application Support directory for sandboxed app (always writable)
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let recordingsPath = appSupport.appendingPathComponent("WisperFlow/Recordings", isDirectory: true)
 
         try? FileManager.default.createDirectory(at: recordingsPath, withIntermediateDirectories: true)
 
         return recordingsPath
+    }
+
+    /// Validates that the recordings directory is writable, falls back to default if not
+    func validateRecordingsDirectory() -> URL {
+        // Test if the saved directory is writable
+        let testFile = recordingsDirectory.appendingPathComponent(".write_test")
+        do {
+            try "test".write(to: testFile, atomically: true, encoding: .utf8)
+            try FileManager.default.removeItem(at: testFile)
+            return recordingsDirectory
+        } catch {
+            // Directory not writable (sandbox restriction), use default
+            return Self.defaultRecordingsDirectory
+        }
     }
 
     private enum Keys {
@@ -91,5 +147,10 @@ final class AppSettings {
         static let autoTranscribe = "autoTranscribeAfterRecording"
         static let transcriptionLanguage = "transcriptionLanguage"
         static let transcriptionPrompt = "transcriptionPrompt"
+        static let claudeModel = "claudeModel"
+        static let summaryStyle = "summaryStyle"
+        static let summaryLanguage = "summaryLanguage"
+        static let summarySystemPrompt = "summarySystemPrompt"
+        static let summaryUserPrompt = "summaryUserPrompt"
     }
 }

@@ -13,6 +13,9 @@ struct TranscriptionView: View {
     @State private var transcriptResult: TranscriptResult?
     @State private var showExportSheet = false
     @State private var selectedExportFormat: ExportFormat = .txt
+    @State private var isGeneratingSummary = false
+    @State private var summaryError: String?
+    private let claudeService = ClaudeService()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -39,23 +42,32 @@ struct TranscriptionView: View {
     @ViewBuilder
     private var headerView: some View {
         HStack {
-            VStack(alignment: .leading) {
-                Text(recording.title)
-                    .font(.headline)
-                Text(recording.formattedDate)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer()
-
             if transcriptionService.state.isProcessing {
                 ProgressView()
                     .controlSize(.small)
                     .padding(.trailing, 8)
             }
 
+            Spacer()
+
             if transcriptResult != nil {
+                if appState.settings.hasClaudeAPIKey {
+                    Button {
+                        Task {
+                            await generateSummary()
+                        }
+                    } label: {
+                        if isGeneratingSummary {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Text(transcriptResult?.summary != nil ? "Regenerate Summary" : "Summarize")
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(isGeneratingSummary)
+                }
+
                 Button("Export") {
                     showExportSheet = true
                 }
@@ -135,23 +147,13 @@ struct TranscriptionView: View {
     }
 
     private func transcribe() async {
-        print("transcribe() called")
-        print("audioFileURL: \(recording.audioFileURL?.path ?? "nil")")
-
-        guard let audioURL = recording.audioFileURL else {
-            print("No audio URL!")
-            return
-        }
+        guard let audioURL = recording.audioFileURL else { return }
 
         do {
             let modelName = appState.settings.selectedWhisperModel
-            print("Selected model from settings: \(modelName)")
             let model = WhisperModel(rawValue: modelName) ?? .base
-            print("Parsed model: \(model.rawValue)")
 
             try await transcriptionService.loadModel(model)
-
-            print("Model loaded, starting transcription...")
 
             let result = try await transcriptionService.transcribe(
                 audioURL: audioURL,
@@ -162,17 +164,47 @@ struct TranscriptionView: View {
 
             transcriptResult = result
             appState.saveTranscription(result, for: recording)
-            print("Transcription completed and saved!")
         } catch {
-            print("Transcription error: \(error)")
             appState.showError(error.localizedDescription)
         }
+    }
+
+    private func generateSummary() async {
+        guard var result = transcriptResult else { return }
+
+        isGeneratingSummary = true
+        summaryError = nil
+
+        do {
+            let settings = appState.settings
+            let language = settings.summaryLanguage == "auto" ? nil : settings.summaryLanguage
+
+            let summary = try await claudeService.summarize(
+                text: result.text,
+                model: settings.claudeModel,
+                style: settings.summaryStyle,
+                language: language,
+                customSystemPrompt: settings.summarySystemPrompt,
+                customUserPrompt: settings.summaryUserPrompt
+            )
+
+            result.summary = summary
+            result.summaryCreatedAt = Date()
+            transcriptResult = result
+            appState.saveTranscription(result, for: recording)
+        } catch {
+            summaryError = error.localizedDescription
+            appState.showError(error.localizedDescription)
+        }
+
+        isGeneratingSummary = false
     }
 }
 
 struct TranscriptTextView: View {
     let result: TranscriptResult
     @State private var showSegments = false
+    @State private var showSummary = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -181,6 +213,12 @@ struct TranscriptTextView: View {
                     .font(.headline)
 
                 Spacer()
+
+                if result.summary != nil {
+                    Toggle("Show summary", isOn: $showSummary)
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
 
                 Toggle("Show timestamps", isOn: $showSegments)
                     .toggleStyle(.switch)
@@ -199,18 +237,44 @@ struct TranscriptTextView: View {
             Divider()
 
             ScrollView {
-                if showSegments {
-                    LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(result.segments) { segment in
-                            SegmentRow(segment: segment)
+                VStack(alignment: .leading, spacing: 16) {
+                    // Summary section
+                    if let summary = result.summary, showSummary {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label("Summary", systemImage: "sparkles")
+                            .font(.headline)
+                            .foregroundStyle(.purple)
+
+                            Text(summary)
+                                .textSelection(.enabled)
                         }
-                    }
-                    .padding()
-                } else {
-                    Text(result.text)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding()
+                        .background(.purple.opacity(0.1))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke(.purple.opacity(0.3), lineWidth: 1)
+                        )
+                        .cornerRadius(8)
+                        .padding([.horizontal, .top])
+
+                        Divider()
+                            .padding(.horizontal)
+                    }
+
+                    // Transcription section
+                    if showSegments {
+                        LazyVStack(alignment: .leading, spacing: 8) {
+                            ForEach(result.segments) { segment in
+                                SegmentRow(segment: segment)
+                            }
+                        }
+                        .padding()
+                    } else {
+                        Text(result.text)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding()
+                    }
                 }
             }
         }

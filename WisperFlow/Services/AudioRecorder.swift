@@ -84,17 +84,13 @@ final class AudioRecorder: NSObject {
         guard !isRecording else { return }
 
         currentAudioSource = settings.audioSource
-        print("🎙️ Starting recording with source: \(currentAudioSource)")
 
         switch currentAudioSource {
         case .microphone:
-            print("🎙️ Using microphone recording")
             try startMicrophoneRecording()
         case .systemAudio:
-            print("🎙️ Using system audio recording")
             try await startSystemAudioRecording()
         case .microphoneAndSystem:
-            print("🎙️ Using combined recording")
             try await startCombinedRecording()
         }
 
@@ -189,33 +185,14 @@ final class AudioRecorder: NSObject {
     // MARK: - System Audio Recording
 
     private func startSystemAudioRecording() async throws {
-        // Request screen capture permission - this triggers the system dialog
-        // and adds the app to the Screen Recording list in System Settings
         let preflightResult = CGPreflightScreenCaptureAccess()
-        print("🔐 CGPreflightScreenCaptureAccess: \(preflightResult)")
 
         if !preflightResult {
-            print("🔐 Requesting screen capture access...")
-            let requestResult = CGRequestScreenCaptureAccess()
-            print("🔐 CGRequestScreenCaptureAccess returned: \(requestResult)")
+            CGRequestScreenCaptureAccess()
             try? await Task.sleep(nanoseconds: 500_000_000)
         }
 
-        print("🎬 Fetching SCShareableContent...")
-        let content: SCShareableContent
-        do {
-            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-            print("✅ SCShareableContent fetched: \(content.displays.count) displays, \(content.windows.count) windows")
-        } catch {
-            print("❌ SCShareableContent error: \(error)")
-            print("❌ Error type: \(type(of: error))")
-            print("❌ Error localizedDescription: \(error.localizedDescription)")
-            if let nsError = error as NSError? {
-                print("❌ NSError domain: \(nsError.domain), code: \(nsError.code)")
-                print("❌ NSError userInfo: \(nsError.userInfo)")
-            }
-            throw error
-        }
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
 
         guard let display = content.displays.first else {
             throw AudioRecorderError.noDisplayAvailable
@@ -223,10 +200,13 @@ final class AudioRecorder: NSObject {
 
         let filter = SCContentFilter(display: display, excludingWindows: [])
 
+        // Use 48000 Hz for system audio (native macOS rate) to avoid conversion issues
+        let systemAudioSampleRate: Double = 48000
+
         let streamConfig = SCStreamConfiguration()
         streamConfig.capturesAudio = true
         streamConfig.excludesCurrentProcessAudio = true
-        streamConfig.sampleRate = Int(settings.audioQuality.sampleRate)
+        streamConfig.sampleRate = Int(systemAudioSampleRate)
         streamConfig.channelCount = 2
 
         // Minimize video capture
@@ -243,7 +223,7 @@ final class AudioRecorder: NSObject {
 
         let audioFormat = AVAudioFormat(
             commonFormat: .pcmFormatFloat32,
-            sampleRate: settings.audioQuality.sampleRate,
+            sampleRate: systemAudioSampleRate,
             channels: 2,
             interleaved: false
         )!
@@ -257,37 +237,21 @@ final class AudioRecorder: NSObject {
     }
 
     private func stopSystemAudioRecording() async {
-        do {
-            try await systemStream?.stopCapture()
-        } catch {
-            print("Error stopping system audio stream: \(error)")
-        }
+        try? await systemStream?.stopCapture()
         systemStream = nil
     }
 
     // MARK: - Combined Recording
 
     private func startCombinedRecording() async throws {
-        // Request screen capture permission
         let preflightResult = CGPreflightScreenCaptureAccess()
-        print("🔐 [Combined] CGPreflightScreenCaptureAccess: \(preflightResult)")
 
         if !preflightResult {
-            print("🔐 [Combined] Requesting screen capture access...")
             CGRequestScreenCaptureAccess()
             try? await Task.sleep(nanoseconds: 500_000_000)
         }
 
-        // Start system audio capture
-        print("🎬 [Combined] Fetching SCShareableContent...")
-        let content: SCShareableContent
-        do {
-            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-            print("✅ [Combined] Got \(content.displays.count) displays, \(content.windows.count) windows")
-        } catch {
-            print("❌ [Combined] SCShareableContent failed: \(error)")
-            throw error
-        }
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
 
         guard let display = content.displays.first else {
             throw AudioRecorderError.noDisplayAvailable
@@ -295,10 +259,13 @@ final class AudioRecorder: NSObject {
 
         let filter = SCContentFilter(display: display, excludingWindows: [])
 
+        // Use 48000 Hz for system audio (native macOS rate) to avoid conversion issues
+        let systemAudioSampleRate: Double = 48000
+
         let streamConfig = SCStreamConfiguration()
         streamConfig.capturesAudio = true
         streamConfig.excludesCurrentProcessAudio = true
-        streamConfig.sampleRate = Int(settings.audioQuality.sampleRate)
+        streamConfig.sampleRate = Int(systemAudioSampleRate)
         streamConfig.channelCount = 2
 
         streamConfig.width = 2
@@ -317,7 +284,7 @@ final class AudioRecorder: NSObject {
 
         let audioFormat = AVAudioFormat(
             commonFormat: .pcmFormatFloat32,
-            sampleRate: settings.audioQuality.sampleRate,
+            sampleRate: systemAudioSampleRate,
             channels: 2,
             interleaved: false
         )!
@@ -334,11 +301,7 @@ final class AudioRecorder: NSObject {
     }
 
     private func stopCombinedRecording() async {
-        do {
-            try await systemStream?.stopCapture()
-        } catch {
-            print("Error stopping combined stream: \(error)")
-        }
+        try? await systemStream?.stopCapture()
         systemStream = nil
     }
 
@@ -357,26 +320,31 @@ final class AudioRecorder: NSObject {
 
     private func generateRecordingURL() -> URL {
         let fileName = "recording_\(Date().timeIntervalSince1970).\(settings.recordingFormat.fileExtension)"
-        return settings.recordingsDirectory.appendingPathComponent(fileName)
+        let directory = settings.validateRecordingsDirectory()
+        return directory.appendingPathComponent(fileName)
     }
 
     private func createAudioFile(at url: URL, format: AVAudioFormat, channels: Int) throws -> AVAudioFile {
         let fileSettings: [String: Any]
 
+        // Use the sample rate from the passed format, not from settings
+        let sampleRate = format.sampleRate
+
         switch settings.recordingFormat {
         case .wav:
+            // Use 32-bit float to match the input format and avoid conversion issues
             fileSettings = [
                 AVFormatIDKey: kAudioFormatLinearPCM,
-                AVSampleRateKey: settings.audioQuality.sampleRate,
+                AVSampleRateKey: sampleRate,
                 AVNumberOfChannelsKey: channels,
-                AVLinearPCMBitDepthKey: 16,
-                AVLinearPCMIsFloatKey: false,
+                AVLinearPCMBitDepthKey: 32,
+                AVLinearPCMIsFloatKey: true,
                 AVLinearPCMIsBigEndianKey: false
             ]
         case .m4a:
             fileSettings = [
                 AVFormatIDKey: kAudioFormatMPEG4AAC,
-                AVSampleRateKey: settings.audioQuality.sampleRate,
+                AVSampleRateKey: sampleRate,
                 AVNumberOfChannelsKey: channels,
                 AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
             ]
@@ -459,8 +427,8 @@ extension AudioRecorder: SCStreamDelegate {
 
 extension AudioRecorder: SCStreamOutput {
     nonisolated func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        // Handle both system audio and microphone audio
-        guard type == .audio || type == .microphone else { return }
+        // Only process system audio (microphone mixing not yet implemented)
+        guard type == .audio else { return }
 
         processSystemAudioSampleBuffer(sampleBuffer)
 
@@ -486,61 +454,108 @@ extension AudioRecorder: SCStreamOutput {
             return nil
         }
 
-        let frameCount = AVAudioFrameCount(sampleBuffer.numSamples)
-        guard frameCount > 0 else { return nil }
+        guard sampleBuffer.numSamples > 0 else { return nil }
 
-        // Create a non-interleaved format for the output buffer (easier to work with)
+        let channelCount = Int(asbd.pointee.mChannelsPerFrame)
+
+        // Create output format matching the source
         guard let outputFormat = AVAudioFormat(
             commonFormat: .pcmFormatFloat32,
             sampleRate: asbd.pointee.mSampleRate,
-            channels: asbd.pointee.mChannelsPerFrame,
+            channels: AVAudioChannelCount(channelCount),
             interleaved: false
         ) else {
             return nil
         }
 
-        guard let outputBuffer = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: frameCount) else {
-            return nil
-        }
-        outputBuffer.frameLength = frameCount
+        // For non-interleaved audio, use AudioBufferList to get proper channel data
+        let isNonInterleaved = (asbd.pointee.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0
 
-        // Get the audio data from the sample buffer
-        guard let dataBuffer = sampleBuffer.dataBuffer else { return nil }
+        if isNonInterleaved {
+            var blockBuffer: CMBlockBuffer?
 
-        var length = 0
-        var dataPointer: UnsafeMutablePointer<Int8>?
-        let status = CMBlockBufferGetDataPointer(dataBuffer, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &length, dataPointerOut: &dataPointer)
+            var bufferListSizeNeeded: Int = 0
+            // First call to get the size needed
+            CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
+                sampleBuffer,
+                bufferListSizeNeededOut: &bufferListSizeNeeded,
+                bufferListOut: nil,
+                bufferListSize: 0,
+                blockBufferAllocator: nil,
+                blockBufferMemoryAllocator: nil,
+                flags: 0,
+                blockBufferOut: nil
+            )
 
-        guard status == kCMBlockBufferNoErr, let data = dataPointer else { return nil }
+            // Allocate proper size
+            let properBufferListPtr = UnsafeMutablePointer<AudioBufferList>.allocate(capacity: (bufferListSizeNeeded + MemoryLayout<AudioBufferList>.size - 1) / MemoryLayout<AudioBufferList>.size)
+            defer { properBufferListPtr.deallocate() }
 
-        let channelCount = Int(asbd.pointee.mChannelsPerFrame)
-        let isSourceInterleaved = (asbd.pointee.mFormatFlags & kAudioFormatFlagIsNonInterleaved) == 0
+            let status = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
+                sampleBuffer,
+                bufferListSizeNeededOut: nil,
+                bufferListOut: properBufferListPtr,
+                bufferListSize: bufferListSizeNeeded,
+                blockBufferAllocator: nil,
+                blockBufferMemoryAllocator: nil,
+                flags: 0,
+                blockBufferOut: &blockBuffer
+            )
 
-        guard let destChannels = outputBuffer.floatChannelData else { return nil }
+            guard status == noErr else { return nil }
 
-        if isSourceInterleaved {
-            // Source is interleaved: LRLRLRLR...
-            // Need to deinterleave to separate channels
-            let srcFloats = data.withMemoryRebound(to: Float.self, capacity: Int(frameCount) * channelCount) { $0 }
+            let buffers = UnsafeMutableAudioBufferListPointer(properBufferListPtr)
+            guard buffers.count > 0 else { return nil }
 
-            for frame in 0..<Int(frameCount) {
+            // Use actual frame count from buffer data (critical for correct playback speed)
+            let actualFrameCount = AVAudioFrameCount(buffers[0].mDataByteSize / UInt32(MemoryLayout<Float>.size))
+
+            guard let correctedBuffer = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: actualFrameCount) else {
+                return nil
+            }
+            correctedBuffer.frameLength = actualFrameCount
+
+            guard let destChannels = correctedBuffer.floatChannelData else { return nil }
+
+            for (index, buffer) in buffers.enumerated() where index < channelCount {
+                if let srcData = buffer.mData {
+                    let sampleCount = Int(buffer.mDataByteSize) / MemoryLayout<Float>.size
+                    memcpy(destChannels[index], srcData, sampleCount * MemoryLayout<Float>.size)
+                }
+            }
+
+            return correctedBuffer
+        } else {
+            // Interleaved audio - deinterleave manually
+            guard let dataBuffer = sampleBuffer.dataBuffer else { return nil }
+
+            var length = 0
+            var dataPointer: UnsafeMutablePointer<Int8>?
+            let status = CMBlockBufferGetDataPointer(dataBuffer, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &length, dataPointerOut: &dataPointer)
+
+            guard status == kCMBlockBufferNoErr, let data = dataPointer else { return nil }
+
+            // Calculate actual frame count from data length
+            let actualFrameCount = AVAudioFrameCount(length / (MemoryLayout<Float>.size * channelCount))
+
+            // Create buffer with actual frame count
+            guard let interleavedBuffer = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: actualFrameCount) else {
+                return nil
+            }
+            interleavedBuffer.frameLength = actualFrameCount
+
+            guard let destChannels = interleavedBuffer.floatChannelData else { return nil }
+
+            let srcFloats = data.withMemoryRebound(to: Float.self, capacity: Int(actualFrameCount) * channelCount) { $0 }
+
+            for frame in 0..<Int(actualFrameCount) {
                 for channel in 0..<channelCount {
                     destChannels[channel][frame] = srcFloats[frame * channelCount + channel]
                 }
             }
-        } else {
-            // Source is non-interleaved: LLL...RRR...
-            // Copy each channel directly
-            let bytesPerChannel = Int(frameCount) * MemoryLayout<Float>.size
-            for channel in 0..<channelCount {
-                let srcOffset = channel * bytesPerChannel
-                if srcOffset + bytesPerChannel <= length {
-                    memcpy(destChannels[channel], data.advanced(by: srcOffset), bytesPerChannel)
-                }
-            }
-        }
 
-        return outputBuffer
+            return interleavedBuffer
+        }
     }
 }
 
@@ -555,38 +570,41 @@ extension AudioRecorder {
     private func writeBufferToFile(_ inputBuffer: AVAudioPCMBuffer, inputFormat: AVAudioFormat, to audioFile: AVAudioFile) {
         let fileFormat = audioFile.processingFormat
 
-        if inputFormat == fileFormat {
-            // Formats match, write directly
-            do {
-                try audioFile.write(from: inputBuffer)
-            } catch {
-                // Silently ignore write errors to avoid spam
-            }
+        // Check if formats are compatible (same sample rate and channel count)
+        let sampleRatesMatch = abs(inputFormat.sampleRate - fileFormat.sampleRate) < 1.0
+        let channelsMatch = inputFormat.channelCount == fileFormat.channelCount
+
+        if sampleRatesMatch && channelsMatch {
+            try? audioFile.write(from: inputBuffer)
         } else {
-            // Need to convert format
             guard let converter = AVAudioConverter(from: inputFormat, to: fileFormat) else {
                 return
             }
 
-            let outputFrameCapacity = AVAudioFrameCount(
-                Double(inputBuffer.frameLength) * fileFormat.sampleRate / inputFormat.sampleRate
-            )
-            guard let outputBuffer = AVAudioPCMBuffer(pcmFormat: fileFormat, frameCapacity: max(outputFrameCapacity, 1)) else {
+            // Calculate output frame count based on sample rate ratio
+            let sampleRateRatio = fileFormat.sampleRate / inputFormat.sampleRate
+            let outputFrameCapacity = AVAudioFrameCount(ceil(Double(inputBuffer.frameLength) * sampleRateRatio))
+
+            guard outputFrameCapacity > 0,
+                  let outputBuffer = AVAudioPCMBuffer(pcmFormat: fileFormat, frameCapacity: outputFrameCapacity) else {
                 return
             }
 
             var error: NSError?
-            converter.convert(to: outputBuffer, error: &error) { inNumPackets, outStatus in
+            var inputBufferConsumed = false
+
+            let status = converter.convert(to: outputBuffer, error: &error) { inNumPackets, outStatus in
+                if inputBufferConsumed {
+                    outStatus.pointee = .noDataNow
+                    return nil
+                }
+                inputBufferConsumed = true
                 outStatus.pointee = .haveData
                 return inputBuffer
             }
 
-            if error == nil && outputBuffer.frameLength > 0 {
-                do {
-                    try audioFile.write(from: outputBuffer)
-                } catch {
-                    // Silently ignore write errors
-                }
+            if (status == .haveData || status == .inputRanDry) && outputBuffer.frameLength > 0 {
+                try? audioFile.write(from: outputBuffer)
             }
         }
     }

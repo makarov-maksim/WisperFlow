@@ -65,6 +65,8 @@ struct TranscriptResult: Identifiable, Codable, Hashable, Sendable {
     let text: String
     let segments: [TranscriptSegment]
     let processingDuration: TimeInterval
+    var summary: String?
+    var summaryCreatedAt: Date?
 
     nonisolated init(
         id: UUID = UUID(),
@@ -74,7 +76,9 @@ struct TranscriptResult: Identifiable, Codable, Hashable, Sendable {
         language: String,
         text: String,
         segments: [TranscriptSegment],
-        processingDuration: TimeInterval
+        processingDuration: TimeInterval,
+        summary: String? = nil,
+        summaryCreatedAt: Date? = nil
     ) {
         self.id = id
         self.recordingID = recordingID
@@ -84,6 +88,8 @@ struct TranscriptResult: Identifiable, Codable, Hashable, Sendable {
         self.text = text
         self.segments = segments
         self.processingDuration = processingDuration
+        self.summary = summary
+        self.summaryCreatedAt = summaryCreatedAt
     }
 }
 

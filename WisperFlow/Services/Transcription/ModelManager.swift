@@ -89,7 +89,21 @@ final class ModelManager {
             }
 
             print("Downloading model: \(matchingModel)")
-            progress(0.1)
+
+            // Start simulated progress for WhisperKit (no native progress callback)
+            // Estimate based on model size: ~1 MB/s download speed assumed
+            let estimatedSizeMB = Double(model.approximateSizeMB)
+            let estimatedDuration = max(5.0, estimatedSizeMB / 10.0) // At least 5 seconds
+            let progressTask = Task { @MainActor [weak self] in
+                var elapsed: Double = 0
+                while elapsed < estimatedDuration {
+                    try? await Task.sleep(for: .milliseconds(500))
+                    elapsed += 0.5
+                    let simulatedProgress = min(0.95, elapsed / estimatedDuration)
+                    self?.downloadProgress = simulatedProgress
+                    progress(simulatedProgress)
+                }
+            }
 
             // Download using WhisperKit
             let modelURL = try await WhisperKit.download(
@@ -98,8 +112,11 @@ final class ModelManager {
                 useBackgroundSession: false
             )
 
-            print("Model downloaded to: \(modelURL.path)")
+            progressTask.cancel()
+            downloadProgress = 1.0
             progress(1.0)
+
+            print("Model downloaded to: \(modelURL.path)")
 
             refreshModelList()
         } catch {
@@ -124,9 +141,17 @@ final class ModelManager {
         let downloadURL = URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/\(modelFileName)")!
 
         print("Downloading GGML model from: \(downloadURL)")
-        progress(0.1)
 
-        let (tempURL, response) = try await URLSession.shared.download(from: downloadURL)
+        // Use delegate-based download for progress tracking
+        let delegate = DownloadProgressDelegate { [weak self] downloadedProgress in
+            Task { @MainActor [weak self] in
+                self?.downloadProgress = downloadedProgress
+                progress(downloadedProgress)
+            }
+        }
+
+        let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
+        let (tempURL, response) = try await session.download(from: downloadURL)
 
         guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
             throw TranscriptionError.modelLoadFailed(
@@ -163,8 +188,16 @@ final class ModelManager {
     }
 
     private func getModelPath(for model: WhisperModel) -> URL {
+        #if arch(arm64)
+        // WhisperKit downloads to: modelsDirectory/models/argmaxinc/whisperkit-coreml/modelName
         let modelName = whisperKitModelName(for: model)
-        return modelsDirectory.appendingPathComponent(modelName)
+        return modelsDirectory
+            .appendingPathComponent("models/argmaxinc/whisperkit-coreml", isDirectory: true)
+            .appendingPathComponent(modelName, isDirectory: true)
+        #else
+        // GGML models are stored directly in modelsDirectory
+        return modelsDirectory.appendingPathComponent("ggml-\(model.rawValue).bin")
+        #endif
     }
 
     private func getModelSize(_ model: WhisperModel) -> Int64? {
@@ -194,5 +227,36 @@ final class ModelManager {
         case .large: return "openai_whisper-large-v3"
         case .turbo: return "openai_whisper-large-v3-v20240930_626MB"
         }
+    }
+}
+
+// MARK: - Download Progress Delegate
+
+private final class DownloadProgressDelegate: NSObject, URLSessionDownloadDelegate, Sendable {
+    private let onProgress: @Sendable (Double) -> Void
+
+    init(onProgress: @escaping @Sendable (Double) -> Void) {
+        self.onProgress = onProgress
+        super.init()
+    }
+
+    nonisolated func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didWriteData bytesWritten: Int64,
+        totalBytesWritten: Int64,
+        totalBytesExpectedToWrite: Int64
+    ) {
+        guard totalBytesExpectedToWrite > 0 else { return }
+        let progress = Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)
+        onProgress(progress)
+    }
+
+    nonisolated func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didFinishDownloadingTo location: URL
+    ) {
+        // Required delegate method - actual file handling done in async/await
     }
 }

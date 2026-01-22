@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import AVFoundation
 
 #if arch(arm64)
 import WhisperKit
@@ -121,7 +122,11 @@ actor WhisperKitProvider: TranscriptionProvider {
         }
 
         let startTime = Date()
-        await MainActor.run { progress(0.05) }
+        await MainActor.run { progress(0.02) }
+
+        // Get audio duration for accurate progress calculation
+        let audioDuration = await getAudioDuration(url: audioURL)
+        print("Audio duration: \(audioDuration) seconds")
 
         do {
             // Encode prompt text to tokens if provided
@@ -131,31 +136,45 @@ actor WhisperKitProvider: TranscriptionProvider {
                 promptTokens = tokenizer.encode(text: " " + promptText.trimmingCharacters(in: .whitespaces))
             }
 
-            let options = DecodingOptions(
+            // Use VAD chunking and concurrent workers for faster processing
+            var options = DecodingOptions(
                 task: .transcribe,
                 language: language == "auto" ? nil : language,
                 usePrefillPrompt: true,
-                usePrefillCache: promptTokens == nil, // Disable cache when using custom prompt
+                usePrefillCache: promptTokens == nil,
                 skipSpecialTokens: true,
                 withoutTimestamps: false,
                 promptTokens: promptTokens
             )
+            options.chunkingStrategy = .vad  // VAD chunking for speed
+            options.concurrentWorkerCount = 16  // Parallel processing on macOS
 
-            await MainActor.run { progress(0.1) }
+            await MainActor.run { progress(0.05) }
 
-            // Use transcribe with callback for progress updates
-            var segmentCount = 0
+            // Track progress based on processed audio time
+            let totalDuration = audioDuration
             let results = try await kit.transcribe(
                 audioPath: audioURL.path,
                 decodeOptions: options,
                 callback: { transcriptionProgress in
-                    segmentCount += 1
-                    // Estimate progress based on segments processed
-                    // Each segment is roughly 30 seconds, estimate based on current segment
-                    let estimatedProgress = min(0.85, 0.1 + Double(segmentCount) * 0.05)
-                    Task { @MainActor in
-                        progress(estimatedProgress)
+                    // Calculate progress based on window ID and audio duration
+                    // Each window is ~30 seconds
+                    let windowSeconds = Double(transcriptionProgress.windowId + 1) * 30.0
+                    let currentProgress: Double
+
+                    if totalDuration > 0 {
+                        // Use actual audio duration for accurate progress
+                        currentProgress = min(0.95, 0.05 + (windowSeconds / totalDuration) * 0.90)
+                    } else {
+                        // Fallback: estimate based on window count
+                        currentProgress = min(0.95, 0.05 + Double(transcriptionProgress.windowId + 1) * 0.03)
                     }
+
+                    Task { @MainActor in
+                        progress(currentProgress)
+                    }
+                    print("Transcription progress: \(Int(currentProgress * 100))% (window \(transcriptionProgress.windowId))")
+
                     return true // continue transcription
                 }
             )
@@ -207,6 +226,17 @@ actor WhisperKitProvider: TranscriptionProvider {
         case .medium: return "openai_whisper-large-v2"  // medium not available, use large-v2
         case .large: return "openai_whisper-large-v3"
         case .turbo: return "openai_whisper-large-v3-v20240930_626MB"  // turbo disabled, use optimized large
+        }
+    }
+
+    private func getAudioDuration(url: URL) async -> TimeInterval {
+        do {
+            let asset = AVURLAsset(url: url)
+            let duration = try await asset.load(.duration)
+            return CMTimeGetSeconds(duration)
+        } catch {
+            print("Failed to get audio duration: \(error)")
+            return 0
         }
     }
 }

@@ -18,11 +18,16 @@ struct TranscriptionSettingsView: View {
             Section("Model Selection") {
                 Picker("Active Model", selection: $settings.selectedWhisperModel) {
                     ForEach(modelManager.availableModels) { modelInfo in
-                        HStack {
+                        HStack(spacing: 6) {
                             Text(modelInfo.model.displayName)
                             if modelInfo.isDownloaded {
                                 Image(systemName: "checkmark.circle.fill")
                                     .foregroundStyle(.green)
+                                    .font(.caption2)
+                            } else {
+                                Text("(not downloaded)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
                             }
                         }
                         .tag(modelInfo.model.rawValue)
@@ -32,6 +37,13 @@ struct TranscriptionSettingsView: View {
                 Text(modelDescription)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+
+                if let selectedModel = modelManager.availableModels.first(where: { $0.model.rawValue == settings.selectedWhisperModel }),
+                   !selectedModel.isDownloaded {
+                    Label("Selected model is not downloaded. It will be downloaded when you start transcription.", systemImage: "info.circle")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
             }
 
             Section("Available Models") {
@@ -146,60 +158,73 @@ struct ModelRow: View {
     let onDelete: () -> Void
 
     var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack {
-                    Text(modelInfo.model.displayName)
-                        .font(.headline)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text(modelInfo.model.displayName)
+                            .font(.headline)
 
-                    if modelInfo.isDownloaded {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                            .font(.caption)
+                        if modelInfo.isDownloaded {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                                .font(.caption)
+                        }
+
+                        if !modelInfo.model.recommendedForIntel && !ArchitectureInfo.isAppleSilicon {
+                            Text("Not recommended")
+                                .font(.caption2)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(.orange.opacity(0.2))
+                                .foregroundStyle(.orange)
+                                .clipShape(Capsule())
+                        }
                     }
 
-                    if !modelInfo.model.recommendedForIntel && !ArchitectureInfo.isAppleSilicon {
-                        Text("Not recommended")
+                    Text(modelInfo.model.description)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    if modelInfo.isDownloaded {
+                        Text(modelInfo.formattedSize)
                             .font(.caption2)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(.orange.opacity(0.2))
-                            .foregroundStyle(.orange)
-                            .clipShape(Capsule())
+                            .foregroundStyle(.tertiary)
+                    } else if !isDownloading {
+                        Text("~\(modelInfo.model.approximateSizeMB) MB")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
                     }
                 }
 
-                Text(modelInfo.model.description)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Spacer()
 
-                if modelInfo.isDownloaded {
-                    Text(modelInfo.formattedSize)
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                if isDownloading {
+                    Text("\(Int(downloadProgress * 100))%")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .frame(width: 40, alignment: .trailing)
+                } else if modelInfo.isDownloaded {
+                    Button(role: .destructive) {
+                        onDelete()
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.borderless)
+                } else {
+                    Button {
+                        onDownload()
+                    } label: {
+                        Label("Download", systemImage: "arrow.down.circle")
+                    }
+                    .buttonStyle(.borderless)
                 }
             }
 
-            Spacer()
-
             if isDownloading {
                 ProgressView(value: downloadProgress)
-                    .progressViewStyle(.circular)
-                    .controlSize(.small)
-            } else if modelInfo.isDownloaded {
-                Button(role: .destructive) {
-                    onDelete()
-                } label: {
-                    Image(systemName: "trash")
-                }
-                .buttonStyle(.borderless)
-            } else {
-                Button {
-                    onDownload()
-                } label: {
-                    Image(systemName: "arrow.down.circle")
-                }
-                .buttonStyle(.borderless)
+                    .progressViewStyle(.linear)
             }
         }
         .padding(.vertical, 4)
