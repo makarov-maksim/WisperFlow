@@ -9,6 +9,7 @@ import Foundation
 import Security
 import LocalAuthentication
 
+@MainActor
 enum KeychainService {
     private static let service = "ru.maxim.WisperFlow"
 

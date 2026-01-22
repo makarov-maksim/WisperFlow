@@ -92,7 +92,7 @@ enum ClaudeError: LocalizedError {
     }
 }
 
-actor ClaudeService {
+final class ClaudeService: Sendable {
     private let baseURL = "https://api.anthropic.com/v1/messages"
     private let apiVersion = "2023-06-01"
 
@@ -109,7 +109,9 @@ actor ClaudeService {
         customSystemPrompt: String? = nil,
         customUserPrompt: String? = nil
     ) async throws -> String {
-        guard let apiKey = KeychainService.get(.claudeAPIKey), !apiKey.isEmpty else {
+        // Get values that require MainActor on main thread
+        let apiKey = await MainActor.run { KeychainService.get(.claudeAPIKey) }
+        guard let apiKey, !apiKey.isEmpty else {
             throw ClaudeError.noAPIKey
         }
 
@@ -119,7 +121,7 @@ actor ClaudeService {
         let baseSystemPrompt = customSystemPrompt?.isEmpty == false ? customSystemPrompt! : Self.defaultSystemPrompt
         let systemPrompt = "\(baseSystemPrompt)\n\(languageInstruction)"
 
-        // Use custom user prompt if provided, otherwise use style's default
+        // Get style prompt (safe since SummaryStyle is Sendable enum)
         let stylePrompt = customUserPrompt?.isEmpty == false ? customUserPrompt! : style.prompt
 
         let userPrompt = """
@@ -179,7 +181,8 @@ actor ClaudeService {
     }
 
     func testConnection() async throws -> Bool {
-        guard let apiKey = KeychainService.get(.claudeAPIKey), !apiKey.isEmpty else {
+        let apiKey = await MainActor.run { KeychainService.get(.claudeAPIKey) }
+        guard let apiKey, !apiKey.isEmpty else {
             throw ClaudeError.noAPIKey
         }
 
