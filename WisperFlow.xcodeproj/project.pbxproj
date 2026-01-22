@@ -6,6 +6,11 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		B55791642F21DA25008C8DF9 /* WhisperKit in Frameworks */ = {isa = PBXBuildFile; productRef = B55791322F21E000008C8DF9 /* WhisperKit */; };
+		B55791652F21DA25008C8DF9 /* SwiftWhisper in Frameworks */ = {isa = PBXBuildFile; productRef = B55791332F21E000008C8DF9 /* SwiftWhisper */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
 		B55791182F21D739008C8DF9 /* WisperFlow.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = WisperFlow.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -23,6 +28,8 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B55791652F21DA25008C8DF9 /* SwiftWhisper in Frameworks */,
+				B55791642F21DA25008C8DF9 /* WhisperKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -65,6 +72,8 @@
 			);
 			name = WisperFlow;
 			packageProductDependencies = (
+				B55791322F21E000008C8DF9 /* WhisperKit */,
+				B55791332F21E000008C8DF9 /* SwiftWhisper */,
 			);
 			productName = WisperFlow;
 			productReference = B55791182F21D739008C8DF9 /* WisperFlow.app */;
@@ -94,6 +103,10 @@
 			);
 			mainGroup = B557910F2F21D739008C8DF9;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				B55791302F21E000008C8DF9 /* XCRemoteSwiftPackageReference "WhisperKit" */,
+				B55791312F21E000008C8DF9 /* XCRemoteSwiftPackageReference "SwiftWhisper" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = B55791192F21D739008C8DF9 /* Products */;
 			projectDirPath = "";
@@ -248,6 +261,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = WisperFlow/WisperFlow.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
@@ -256,6 +270,7 @@
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "WisperFlow needs access to your microphone to record audio for transcription.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -278,6 +293,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = WisperFlow/WisperFlow.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
@@ -286,6 +302,7 @@
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "WisperFlow needs access to your microphone to record audio for transcription.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -325,6 +342,38 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		B55791302F21E000008C8DF9 /* XCRemoteSwiftPackageReference "WhisperKit" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/argmaxinc/WhisperKit.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 0.9.0;
+			};
+		};
+		B55791312F21E000008C8DF9 /* XCRemoteSwiftPackageReference "SwiftWhisper" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/exPHAT/SwiftWhisper.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.0.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		B55791322F21E000008C8DF9 /* WhisperKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B55791302F21E000008C8DF9 /* XCRemoteSwiftPackageReference "WhisperKit" */;
+			productName = WhisperKit;
+		};
+		B55791332F21E000008C8DF9 /* SwiftWhisper */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B55791312F21E000008C8DF9 /* XCRemoteSwiftPackageReference "SwiftWhisper" */;
+			productName = SwiftWhisper;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = B55791102F21D739008C8DF9 /* Project object */;
 }
